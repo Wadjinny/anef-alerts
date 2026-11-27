@@ -58,8 +58,16 @@ HEADERS = {
     "Referer": f"{BASE}/usagers/",
 }
 
-FORM_ACTION_RE = re.compile(r'<form[^>]*id="kc-form-login"[^>]*action="([^"]+)"')
-KC_ERROR_RE = re.compile(r'id="input-error[^"]*"[^>]*>\s*([^<]+?)\s*<')
+# Le formulaire est repéré par son URL d'action plutôt que par son id : depuis
+# la refonte DSFR du thème (nov. 2026) l'id est généré (ex. "login-1760") et
+# n'est plus "kc-form-login".
+FORM_ACTION_RE = re.compile(r'<form\b[^>]*?\baction="([^"]*/login-actions/authenticate\?[^"]*)"', re.IGNORECASE)
+# Message d'erreur Keycloak : ancien thème (id="input-error...") ou thème DSFR
+# (classe fr-message--error / fr-error-text / fr-alert--error).
+KC_ERROR_RE = re.compile(
+    r'(?:id="input-error[^"]*"|class="[^"]*\b(?:fr-message--error|fr-error-text|fr-alert--error)\b[^"]*")[^>]*>'
+    r'(?:\s*<[^>]+>)*\s*([^<]+?)\s*<'
+)
 
 
 class AnefAuthError(Exception):
@@ -87,7 +95,7 @@ class AnefClient:
 
         resp = self._client.post(
             action_url,
-            data={"username": self._login, "password": self._password, "credentialId": ""},
+            data={"username": self._login, "password": self._password},
             follow_redirects=False,
         )
 
