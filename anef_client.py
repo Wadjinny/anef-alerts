@@ -74,6 +74,17 @@ class AnefAuthError(Exception):
     """Login refusé (identifiants invalides, mot de passe à renouveler, formulaire introuvable, etc.)."""
 
 
+def _describe(step: str, resp: httpx.Response) -> str:
+    """Libellé stable d'une réponse en échec, pour savoir quelle étape du login a
+    été refusée. Sans paramètres de requête (session_code, code...) : le message
+    sert de clé de déduplication des alertes, il ne doit pas varier à chaque essai."""
+    url = resp.request.url
+    msg = f"{step} ({url.host}{url.path}) : HTTP {resp.status_code}"
+    if resp.status_code == 403 and ("x-iinfo" in resp.headers or "incapsula" in resp.text[:5000].lower()):
+        msg += ", blocage anti-bot Imperva probable"
+    return msg
+
+
 class AnefClient:
     def __init__(self, login: str, password: str, timeout: float = 20.0):
         self._login = login
@@ -88,6 +99,8 @@ class AnefClient:
 
     def login(self):
         resp = self._client.get(SSO_AUTH_URL, params=AUTHORIZE_PARAMS)
+        if resp.status_code != 200:
+            raise AnefAuthError(_describe("Page de connexion refusée", resp) + ".")
         match = FORM_ACTION_RE.search(resp.text)
         if not match:
             raise AnefAuthError(f"Formulaire de connexion Keycloak introuvable (HTTP {resp.status_code}).")
@@ -115,11 +128,12 @@ class AnefClient:
             if resp.status_code == 200:
                 err = KC_ERROR_RE.search(resp.text)
                 raise AnefAuthError(html.unescape(err.group(1).strip()) if err else "Identifiants refusés par Keycloak.")
-            raise AnefAuthError(f"Code d'autorisation introuvable (HTTP {resp.status_code}).")
+            step = "envoi des identifiants" if hops == 0 else f"redirection n°{hops}"
+            raise AnefAuthError(f"Code d'autorisation introuvable — {_describe(step, resp)}.")
 
         resp = self._client.post(TOKEN_EXCHANGE_URL, json={"code": code, "uri": REDIRECT_URI})
         if resp.status_code != 200:
-            raise AnefAuthError(f"Échange du code refusé : HTTP {resp.status_code}: {resp.text[:300]}")
+            raise AnefAuthError(f"Échange du code refusé — {_describe('échange du code', resp)} : {resp.text[:300]}")
 
     def _get_json(self, url: str):
         resp = self._client.get(url)
